@@ -69,6 +69,7 @@ internal static class SongLocator
         try
         {
             var cfg = Path.Combine(BepInEx.Paths.ConfigPath, "local.backstagepass.cfg");
+            if (!File.Exists(cfg)) cfg = Path.Combine(BepInEx.Paths.ConfigPath, "local.backstagepass.cfg");
             if (!File.Exists(cfg)) return def;
             foreach (var raw in File.ReadLines(cfg))
             {
