@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <AssemblyName>BackstagePass.VenueBuilder</AssemblyName>
+    <RootNamespace>BackstagePass.VenueBuilder</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <GameDir>D:\Steam\steamapps\common\GAME</GameDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(GameDir)\BepInEx\core\*.dll" Private="false" />
+    <Reference Include="$(GameDir)\BepInEx\interop\*.dll" Private="false" />
+    <!-- The custom-songs loader (song id -> folder, chart readers). Loaded by BepInEx first via BepInDependency. -->
+    <Reference Include="$(GameDir)\BepInEx\plugins\BackstagePass\BackstagePass.dll" Private="false" />
+  </ItemGroup>
+  <!-- No post-build copy: install by copying bin\Release\net6.0\BackstagePass.VenueBuilder.dll to
+       BepInEx\plugins\BackstagePass.VenueBuilder\ yourself. -->
+</Project>
