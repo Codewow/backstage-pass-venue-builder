@@ -32,9 +32,7 @@ public sealed class VenueEvent
 public sealed class VenueDoc
 {
     public const string FileName = "backstage_venue.json";
-    public const string LegacyFileName = "backstage_venue.json";
     public const string FormatId = "backstage-venue";
-    public const string LegacyFormatId = "backstage-venue";
     public const int FormatVersion = 1;
 
     public static readonly string[] Moods = { "Light", "Excited", "Neutral", "Powerful", "Serious", "Heavy" };
@@ -167,7 +165,7 @@ public sealed class VenueDoc
         using var jd = JsonDocument.Parse(json, new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
         var root = jd.RootElement;
         if (root.ValueKind != JsonValueKind.Object) throw new InvalidDataException("root is not a JSON object");
-        if (!root.TryGetProperty("format", out var fmt) || fmt.ValueKind != JsonValueKind.String || (fmt.GetString() != FormatId && fmt.GetString() != LegacyFormatId))
+        if (!root.TryGetProperty("format", out var fmt) || fmt.ValueKind != JsonValueKind.String || (fmt.GetString() != FormatId))
             warnings.Add($"\"format\" is not \"{FormatId}\"");
         if (root.TryGetProperty("version", out var ver) && ver.ValueKind == JsonValueKind.Number && ver.TryGetInt32(out var vi) && vi > FormatVersion)
             warnings.Add($"file version {vi} is newer than this builder (v{FormatVersion}); unknown data will be dropped on save");
@@ -214,7 +212,7 @@ public sealed class VenueDoc
         {
             var root = jd.RootElement;
             if (root.ValueKind != JsonValueKind.Object) { errs.Add("root is not an object"); return errs; }
-            if (!root.TryGetProperty("format", out var f) || f.ValueKind != JsonValueKind.String || (f.GetString() != FormatId && f.GetString() != LegacyFormatId)) errs.Add("format must be \"backstage-venue\"");
+            if (!root.TryGetProperty("format", out var f) || f.ValueKind != JsonValueKind.String || (f.GetString() != FormatId)) errs.Add("format must be \"backstage-venue\"");
             if (!root.TryGetProperty("version", out var v) || v.ValueKind != JsonValueKind.Number || !v.TryGetInt32(out var vi) || vi != 1) errs.Add("version must be 1");
             foreach (var l in AllLanes)
             {
@@ -257,7 +255,6 @@ public sealed class VenueDoc
     public static VenueDoc Load(string songFolder, List<string> warnings = null)
     {
         var p = PathIn(songFolder);
-        if (!File.Exists(p)) p = Path.Combine(songFolder, LegacyFileName);   // written before the rename
         return File.Exists(p) ? FromJson(File.ReadAllText(p, Encoding.UTF8), warnings) : null;
     }
 
