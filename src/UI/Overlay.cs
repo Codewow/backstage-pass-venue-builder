@@ -12,7 +12,12 @@ namespace BackstagePass.VenueBuilder.UI;
 /// <summary>The in-game builder: an IMGUI panel along the bottom of the screen during a custom song.</summary>
 public class Overlay : MonoBehaviour
 {
-    public Overlay(IntPtr ptr) : base(ptr) { }
+    public Overlay(IntPtr ptr) : base(ptr) { _instance = this; }
+
+    static Overlay _instance;
+
+    /// <summary>Opens the builder (called from the Backstage menu on the main thread).</summary>
+    public static void OpenFromHub() { var o = _instance; if (o == null || o._visible) return; o._lastToggle = -10f; o.Toggle(); }
 
     // ---------------------------------------------------------------- state
     bool _visible;

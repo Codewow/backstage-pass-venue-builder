@@ -9,7 +9,8 @@ using UnityEngine;
 
 namespace BackstagePass.VenueBuilder;
 
-[BepInPlugin(Guid, "Backstage Pass Venue Builder", "0.1.0")]
+[BepInDependency("local.backstagepass.modmanager", BepInDependency.DependencyFlags.SoftDependency)]
+[BepInPlugin(Guid, "Backstage Pass Venue Builder", "0.2.0")]
 [BepInDependency("local.backstagepass")]
 public class Plugin : BasePlugin
 {
@@ -51,5 +52,6 @@ public class Plugin : BasePlugin
             L.LogInfo($"Venue builder ready. Press {Hotkey.Value} during a custom song.");
         }
         catch (Exception e) { L.LogError("Venue builder failed to start: " + e); }
+            HubRegistration.TryRegister(Log);
     }
 }
