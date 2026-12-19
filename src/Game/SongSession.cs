@@ -19,6 +19,10 @@ internal sealed class SongSession
     public List<string> LoadWarnings = new();
     public string Status = "";
     public long LengthMs;
+    /// <summary>Sections from the game's loaded Chart (fallback when the song files have none).</summary>
+    public List<(long TimeMs, string Name)> GameSections = new();
+
+    public List<(long TimeMs, string Name)> Sections => Chart is SongChartInfo c && c.Sections.Count > 0 ? c.Sections : GameSections;
 
     public string Folder => Song?.Folder;
     public string Title => Song == null ? SongId : $"{Song.Artist} - {Song.Name}";
@@ -35,8 +39,10 @@ internal sealed class SongSession
         return s;
     }
 
-    public void ReloadFromDisk()
+    /// <param name="undoable">Keep the current document on the undo stack (the Reload button) instead of clearing history.</param>
+    public void ReloadFromDisk(bool undoable = false)
     {
+        if (undoable) History.Record(Doc, "reload from disk");
         LoadWarnings.Clear();
         try
         {
@@ -53,7 +59,7 @@ internal sealed class SongSession
             Status = $"Could not read {VenueDoc.FileName}: {e.Message} (saving will back it up first)";
             Plugin.L.LogWarning(Status);
         }
-        History.Clear();
+        if (!undoable) History.Clear();
         foreach (var w in LoadWarnings) Plugin.L.LogWarning($"[{Title}] {w}");
     }
 

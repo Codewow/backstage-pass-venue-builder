@@ -21,7 +21,8 @@ internal sealed class LivePlayer
     {
         if (on == _active) return;
         _active = on;
-        Patches.SuppressGameShow = on;
+        if (on && rig != null) Patches.SuppressGameShow(rig.ShowComponents());
+        else Patches.ReleaseGameShow();
         _lastMs = -1;
         if (!on) rig?.ResetGameComponents(nowMs);
     }

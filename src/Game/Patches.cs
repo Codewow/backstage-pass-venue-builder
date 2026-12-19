@@ -1,18 +1,31 @@
 using System;
 using System.Linq;
 using System.Reflection;
+using System.Collections.Generic;
 using HarmonyLib;
+using Il2CppInterop.Runtime.InteropTypes;
 
 namespace BackstagePass.VenueBuilder.Game;
 
 /// <summary>
 /// Harmony hooks. Only parameterless methods (ChartUpdate) and SendMenuInput (reference/primitive/enum params)
-/// are hooked; prefixes take no arguments. All are no-ops unless the builder is active on a custom song.
+/// are hooked; prefixes take at most __instance. All are no-ops unless the builder is active on a custom song.
 /// </summary>
 internal static class Patches
 {
-    /// <summary>While true, the game's own venue show playback is paused and the builder's live preview drives it.</summary>
-    public static volatile bool SuppressGameShow;
+    /// <summary>
+    /// Venue components (native pointers) whose own show playback (ChartUpdate) is paused because the builder's live
+    /// preview drives them. Instance-based, so components of any other (e.g. built-in) song are never affected.
+    /// </summary>
+    static readonly HashSet<IntPtr> Suppressed = new();
+
+    public static void SuppressGameShow(IEnumerable<IntPtr> components)
+    {
+        lock (Suppressed) { Suppressed.Clear(); foreach (var p in components) if (p != IntPtr.Zero) Suppressed.Add(p); }
+    }
+
+    public static void ReleaseGameShow() { lock (Suppressed) Suppressed.Clear(); }
+
     /// <summary>While true, menu input (pause menu, navigation) is swallowed so typing into the overlay is safe.</summary>
     public static volatile bool BlockMenuInput;
 
@@ -52,7 +65,11 @@ internal static class Patches
         else Plugin.L.LogInfo($"Menu input gate on {menu} methods");
     }
 
-    static bool ShowUpdatePrefix() => !SuppressGameShow;
+    static bool ShowUpdatePrefix(Il2CppObjectBase __instance)
+    {
+        if (__instance == null) return true;
+        lock (Suppressed) return Suppressed.Count == 0 || !Suppressed.Contains(__instance.Pointer);
+    }
 
     static bool MenuInputPrefix() => !BlockMenuInput;
 }

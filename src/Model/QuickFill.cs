@@ -50,7 +50,7 @@ public static class QuickFill
         string lastMood = null, lastPal = null;
         foreach (var (t, name) in secs)
         {
-            if (t - last < minGapMs) continue;
+            if (last != long.MinValue && t - last < minGapMs) continue;
             last = t;
             var kind = Kind(name);
             if (doMoods)

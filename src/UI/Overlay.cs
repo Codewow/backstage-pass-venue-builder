@@ -136,6 +136,7 @@ public class Overlay : MonoBehaviour
         if (_activeId != id || _rig == null || _rig.Stale) { _rig = VenueRig.Discover(); _activeId = id; _sel = null; InitCurrentValues(); }
         _s = s;
         if (GameBridge.LengthMs > 0) _s.LengthMs = GameBridge.LengthMs;
+        try { var ch = GameBridge.Gm?.Chart; if (ch != null) _s.GameSections = GameChartReader.Sections(ch); } catch { }
         _visible = true;
         Patches.BlockMenuInput = true;
         _prevCursorVisible = Cursor.visible; _prevLock = Cursor.lockState;
@@ -157,9 +158,10 @@ public class Overlay : MonoBehaviour
 
     void LeaveSong()
     {
+        if (_s != null && _s.Dirty)
+            Toast($"Venue builder: unsaved show edits for '{_s.Title}' are kept until the game closes - reopen the song and save");
         if (_visible) Hide();
         _live.SetActive(false, null, 0);   // components are gone with the scene; nothing to reset
-        Patches.SuppressGameShow = false;
         Patches.BlockMenuInput = false;
         _rig = null;
         _s = null;
@@ -167,7 +169,7 @@ public class Overlay : MonoBehaviour
         _wePaused = false;
     }
 
-    void OnDestroy() { Patches.SuppressGameShow = false; Patches.BlockMenuInput = false; }
+    void OnDestroy() { Patches.ReleaseGameShow(); Patches.BlockMenuInput = false; }
 
     void Toast(string msg) { _toast = msg; _toastUntil = Time.unscaledTime + 4f; Plugin.L.LogInfo(msg); }
 
@@ -233,7 +235,12 @@ public class Overlay : MonoBehaviour
             DrawStatus(new Rect(8, _H - 22, _W - 16, 20));
             if (_help) DrawHelp();
         }
-        catch (Exception ex) { Plugin.L.LogError("Overlay.OnGUI: " + ex); _visible = false; Patches.BlockMenuInput = false; }
+        catch (Exception ex)
+        {
+            Plugin.L.LogError("Overlay.OnGUI: " + ex);
+            try { Hide(); } catch { _visible = false; Patches.BlockMenuInput = false; }
+            Toast("Venue builder hit an error and closed (see BepInEx log). Press F9 to reopen.");
+        }
         finally { GUI.matrix = Matrix4x4.identity; }
     }
 
@@ -582,7 +589,7 @@ public class Overlay : MonoBehaviour
         if (Draw.Button(B(70), GameBridge.Paused ? "Play" : "Pause")) TogglePlay();
         if (Draw.Button(B(56), "Redo", false, _s.History.CanRedo)) Redo();
         if (Draw.Button(B(56), "Undo", false, _s.History.CanUndo)) Undo();
-        if (Draw.Button(B(70), "Reload")) { _s.ReloadFromDisk(); _sel = null; }
+        if (Draw.Button(B(70), "Reload")) { _s.ReloadFromDisk(undoable: true); _sel = null; }
         if (Draw.Button(B(60), "Save", _s.Dirty)) _s.Save();
         Draw.Text(new Rect(540, y + 2, Math.Max(10, x - 548), 20), $"{Draw.Time(now)} / {Draw.TimeShort(len)}   venue: {_rig?.VenueName}   {(GameBridge.Paused ? "[paused]" : "")}", Draw.Small);
     }
@@ -613,7 +620,7 @@ public class Overlay : MonoBehaviour
                 float x = MsToX(m);
                 Draw.Fill(new Rect(x, _ruler.y + 12, 1, _ruler.height - 12 + _tl.height), new Color(1, 1, 1, 0.12f));
             }
-            foreach (var (t, name) in chart.Sections)
+            foreach (var (t, name) in _s.Sections)
             {
                 if (t < _viewStart - 5000) continue;
                 if (t > _viewStart + _viewLen) break;
@@ -873,13 +880,14 @@ public class Overlay : MonoBehaviour
         Draw.Text(new Rect(x, y, w, 18), "Quick fill", Draw.Bold);
         y += 20;
         var chart = _s.Chart;
-        string secInfo = _s.ChartTask == null ? "" : !_s.ChartTask.IsCompleted ? "reading chart..." : chart?.Error != null ? "chart error: " + chart.Error : $"{chart?.Sections.Count ?? 0} sections, {chart?.Beats.Count ?? 0} beats";
-        bool hasSecs = chart != null && chart.Sections.Count > 0;
+        var sections = _s.Sections;
+        string secInfo = _s.ChartTask == null ? "" : !_s.ChartTask.IsCompleted ? "reading chart..." : chart?.Error != null ? "chart error: " + chart.Error : $"{sections.Count} sections, {chart?.Beats.Count ?? 0} beats";
+        bool hasSecs = sections.Count > 0;
         if (Draw.Button(new Rect(x, y, 230, 22), "Auto from sections (mood+light)", false, hasSecs))
         {
             var pals = _rig?.Palettes.ToList() ?? new List<string>();
             int n = 0;
-            _s.Edit("auto from sections", d => n = QuickFill.FromSections(d, chart.Sections, pals));
+            _s.Edit("auto from sections", d => n = QuickFill.FromSections(d, sections, pals));
             _sel = null;
             _rig.LastPreview = $"auto from sections: {n} events" + (pals.Count == 0 ? " (no palettes in this venue: moods only)" : "");
         }
@@ -902,7 +910,24 @@ public class Overlay : MonoBehaviour
             _s.Edit("clear in view", d => d[lane].RemoveAll(ev => ev.TimeMs >= a && ev.TimeMs <= b));
             _sel = null;
         }
-        if (Draw.Button(new Rect(x + 236, y, 120, 22), "Rescan venue")) { _rig = VenueRig.Discover(); }
+        if (Draw.Button(new Rect(x + 236, y, 110, 22), "Rescan venue")) { _rig = VenueRig.Discover(); }
+        if (Draw.Button(new Rect(x + 350, y, 150, 22), "Import game's show"))
+        {
+            var notes = new List<string>();
+            try
+            {
+                var ch = GameBridge.Gm?.Chart;
+                if (ch == null) _rig.LastPreview = "import: no chart loaded";
+                else
+                {
+                    var imported = GameChartReader.ImportVenue(ch, notes);
+                    if (imported.Count == 0) notes.Add("the loaded chart has no venue events");
+                    else { _s.Edit("import game's show", d => { foreach (var l in VenueDoc.AllLanes) { d[l].Clear(); d[l].AddRange(imported[l]); } }); _sel = null; }
+                    _rig.LastPreview = $"imported {imported.Count} events from the loaded chart" + (notes.Count > 0 ? " (" + string.Join("; ", notes) + ")" : "");
+                }
+            }
+            catch (Exception ex) { _rig.LastPreview = "import failed: " + ex.Message; }
+        }
         y += 28;
 
         // notes for the current lane

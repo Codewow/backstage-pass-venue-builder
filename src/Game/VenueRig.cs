@@ -94,6 +94,15 @@ internal sealed class VenueRig
         return r;
     }
 
+    /// <summary>Native pointers of the components whose ChartUpdate the live preview replaces.</summary>
+    public IEnumerable<IntPtr> ShowComponents()
+    {
+        foreach (var c in Lighting) yield return c.Pointer;
+        if (CameraManager != null) yield return CameraManager.Pointer;
+        foreach (var m in Moods) yield return m.Pointer;
+        foreach (var fx in Effects) yield return fx.Pointer;
+    }
+
     // ------------------------------------------------------------------ previews
 
     /// <summary>
