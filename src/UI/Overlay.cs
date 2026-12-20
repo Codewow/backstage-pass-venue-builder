@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using BackstagePass.Library;
 using BackstagePass.VenueBuilder.Game;
 using BackstagePass.VenueBuilder.Model;
 using UnityEngine;
@@ -27,6 +28,16 @@ public class Overlay : MonoBehaviour
     readonly LivePlayer _live = new();
     string _activeId;
     float _nextPoll;
+
+    // menu mode: editing a custom song from the menus (no venue scene, no audio)
+    bool _menuMode;
+    long _cursorMs;
+    SongSession _menuSession;          // song menu mode returns to (last picked or last played)
+    readonly SongPicker _picker = new();
+    bool _confirmChange;
+    string _failedSwitchId;
+    string _note = "";
+    readonly List<UnityEngine.EventSystems.EventSystem> _disabledEs = new();
 
     Lane _lane = Lane.Lighting;
     VenueEvent _sel;
@@ -63,6 +74,22 @@ public class Overlay : MonoBehaviour
         new(0.6f, 1f, 0.6f), new(0.4f, 1f, 0.8f), new(1f, 0.5f, 0.45f), new(1f, 0.4f, 0.2f),
     };
 
+    const string NoLiveNote = "live preview: start the song";
+
+    static bool IsCustom(string id) => id != null && id.StartsWith("cs_", StringComparison.Ordinal);
+
+    /// <summary>Playhead: the song's time in song mode, the free edit cursor in menu mode.</summary>
+    long Now => _menuMode ? _cursorMs : GameBridge.TimeMs;
+
+    void SeekTo(long ms)
+    {
+        if (_menuMode) _cursorMs = Math.Clamp(ms, 0, Math.Max(0, _s?.LengthMs ?? 0));
+        else GameBridge.Seek(ms);
+    }
+
+    /// <summary>Status-bar message (the venue rig's preview line in song mode).</summary>
+    void Note(string msg) { _note = msg; if (_rig != null) _rig.LastPreview = msg; }
+
     // ---------------------------------------------------------------- Unity messages
 
     void Update()
@@ -71,18 +98,30 @@ public class Overlay : MonoBehaviour
         {
             if (HotkeyPressed()) Toggle();
 
-            if (!_visible && !_live.Active) return;   // inert unless opened on a custom song
+            if (!_visible && !_live.Active) return;   // inert unless opened
 
             if (Time.unscaledTime >= _nextPoll)
             {
                 _nextPoll = Time.unscaledTime + 0.5f;
                 var id = GameBridge.SongId;
-                if (id == null || id != _activeId || !id.StartsWith("cs_", StringComparison.Ordinal))
+                if (_menuMode)
                 {
-                    LeaveSong();
+                    if (!_visible) return;
+                    if (IsCustom(id) && id != _failedSwitchId)
+                    {
+                        // a custom song started while the overlay is open in the menus: follow it
+                        Plugin.L.LogInfo($"Custom song {id} started: switching to song mode");
+                        if (!OpenSong(id, pause: false)) _failedSwitchId = id;
+                        return;
+                    }
+                    BlockMouse(true);   // a menu scene change may bring a new EventSystem
+                }
+                else if (!IsCustom(id) || id != _activeId)
+                {
+                    LeaveSong(toMenu: !IsCustom(id));
                     return;
                 }
-                if (_rig != null && _rig.Stale)   // song restarted / venue reloaded
+                else if (_rig != null && _rig.Stale)   // song restarted / venue reloaded
                 {
                     Plugin.L.LogInfo("Venue objects changed; rediscovering");
                     bool live = _live.Active;
@@ -92,13 +131,14 @@ public class Overlay : MonoBehaviour
                 }
             }
 
+            _s?.ResolveLength();
             if (_visible)
             {
                 if (Cursor.lockState != CursorLockMode.None) Cursor.lockState = CursorLockMode.None;
                 if (!Cursor.visible) Cursor.visible = true;
                 if (_wePaused && Plugin.KeepAnimatingWhilePaused.Value && GameBridge.Paused && Time.timeScale == 0f) Time.timeScale = 1f;
             }
-            if (_s != null && _rig != null) _live.Tick(_s.Doc, _rig, GameBridge.TimeMs);
+            if (!_menuMode && _s != null && _rig != null) _live.Tick(_s.Doc, _rig, GameBridge.TimeMs);
         }
         catch (Exception e) { Plugin.L.LogError("Overlay.Update: " + e); }
     }
@@ -122,32 +162,119 @@ public class Overlay : MonoBehaviour
         _lastToggle = Time.unscaledTime;
         if (_visible) { Hide(); return; }
         var id = GameBridge.SongId;
-        if (id == null || !id.StartsWith("cs_", StringComparison.Ordinal))
-        {
-            Toast("Venue builder: start a custom (Clone Hero) song first");
-            return;
-        }
+        if (IsCustom(id)) OpenSong(id, pause: true);
+        else OpenMenu(_menuSession);
+    }
+
+    /// <summary>Song mode: the overlay on the custom song being played (also used to switch from menu mode).</summary>
+    bool OpenSong(string id, bool pause)
+    {
         if (!_sessions.TryGetValue(id, out var s))
         {
             var song = SongLocator.Find(id);
             if (song == null)
             {
                 Toast(SongLocator.Scanning ? "Venue builder: locating the song folder, try again in a moment" : $"Venue builder: no song folder known for {id}");
-                return;
+                return false;
             }
             s = SongSession.Open(id, song, GameBridge.LengthMs);
             _sessions[id] = s;
         }
+        if (_menuMode) { BlockMouse(false); _menuMode = false; _confirmChange = false; }
         if (_activeId != id || _rig == null || _rig.Stale) { _rig = VenueRig.Discover(); _activeId = id; _sel = null; InitCurrentValues(); }
         _s = s;
-        if (GameBridge.LengthMs > 0) _s.LengthMs = GameBridge.LengthMs;
+        _menuSession = s;
+        _failedSwitchId = null;
+        _s.SetGameLength(GameBridge.LengthMs);
         try { var ch = GameBridge.Gm?.Chart; if (ch != null) _s.GameSections = GameChartReader.Sections(ch); } catch { }
-        _visible = true;
-        Patches.BlockMenuInput = true;
-        _prevCursorVisible = Cursor.visible; _prevLock = Cursor.lockState;
-        if (Plugin.PauseOnOpen.Value && !GameBridge.Paused) _wePaused = GameBridge.Pause(Plugin.KeepAnimatingWhilePaused.Value);
+        ShowPanel();
+        if (pause && Plugin.PauseOnOpen.Value && !GameBridge.Paused) _wePaused = GameBridge.Pause(Plugin.KeepAnimatingWhilePaused.Value);
         if (Plugin.LivePreview.Value) _live.SetActive(true, _rig, GameBridge.TimeMs);
         if (_viewStart == 0) CenterOn(GameBridge.TimeMs);
+        return true;
+    }
+
+    /// <summary>Menu mode: no custom song is playing. Opens on <paramref name="s"/>, or on the song picker when null.</summary>
+    void OpenMenu(SongSession s)
+    {
+        _menuMode = true;
+        _confirmChange = false;
+        _live.SetActive(false, null, 0);
+        _rig = null;
+        _activeId = null;
+        _wePaused = false;
+        _picker.Begin();
+        if (s != null) SelectMenuSong(s); else _s = null;
+        ShowPanel();
+        BlockMouse(true);
+        Plugin.L.LogInfo("Venue builder opened in menu mode" + (s != null ? $" on '{s.Title}'" : " (song picker)"));
+    }
+
+    void SelectMenuSong(SongSession s)
+    {
+        if (s != _menuSession) { _cursorMs = 0; _viewStart = 0; CenterOn(0); }
+        _s = s;
+        _menuSession = s;
+        _sel = null;
+        _dragging = false;
+        InitCurrentValues();
+    }
+
+    void PickSong(CustomSong song)
+    {
+        if (!_sessions.TryGetValue(song.Id, out var s))
+        {
+            s = SongSession.Open(song.Id, song, 0);
+            _sessions[song.Id] = s;
+        }
+        SelectMenuSong(s);
+        Note($"menu mode: editing '{s.Title}' ({NoLiveNote})");
+        Plugin.L.LogInfo($"Menu mode: editing {s.Title} ({s.SongId}) in {s.Folder}");
+    }
+
+    /// <summary>Back to the song list (menu mode). The session stays cached, so its draft is kept.</summary>
+    void ShowPicker()
+    {
+        if (_s != null) _picker.RefreshSidecar(_s.Song);
+        _confirmChange = false;
+        _s = null;
+        _sel = null;
+        _dragging = _rulerDrag = false;
+        _help = false;
+    }
+
+    void ShowPanel()
+    {
+        if (!_visible) { _prevCursorVisible = Cursor.visible; _prevLock = Cursor.lockState; }
+        _visible = true;
+        Patches.BlockMenuInput = true;
+    }
+
+    /// <summary>Menu mode: disable the game's UI EventSystem so mouse clicks don't reach the menus behind the overlay.</summary>
+    void BlockMouse(bool on)
+    {
+        try
+        {
+            if (on)
+            {
+                if (!Plugin.BlockGameMouse.Value) return;
+                var es = UnityEngine.EventSystems.EventSystem.current;
+                if (es != null && es.enabled)
+                {
+                    es.enabled = false;
+                    _disabledEs.Add(es);
+                    Plugin.L.LogInfo("Menu mode: game UI mouse input paused");
+                }
+            }
+            else if (_disabledEs.Count > 0)
+            {
+                foreach (var es in _disabledEs)
+                    try { if (es != null) es.enabled = true; } catch { }
+                _disabledEs.Clear();
+                Plugin.L.LogInfo("Menu mode: game UI mouse input restored");
+            }
+        }
+        catch (Exception e) { Plugin.L.LogWarning("Menu mode mouse block: " + e.Message); }
     }
 
     void Hide()
@@ -155,16 +282,22 @@ public class Overlay : MonoBehaviour
         _visible = false;
         _help = false;
         _dragging = false;
+        _rulerDrag = false;
+        _confirmChange = false;
         Patches.BlockMenuInput = false;
+        BlockMouse(false);
         try { Cursor.visible = _prevCursorVisible; Cursor.lockState = _prevLock; } catch { }
         if (_wePaused) { GameBridge.Resume(); _wePaused = false; }
-        if (!Plugin.LivePreviewWhenHidden.Value) _live.SetActive(false, _rig, GameBridge.TimeMs);
+        if (!_menuMode && !Plugin.LivePreviewWhenHidden.Value) _live.SetActive(false, _rig, GameBridge.TimeMs);
     }
 
-    void LeaveSong()
+    /// <param name="toMenu">Back in the menus: if the overlay was open, continue in menu mode on the same song.</param>
+    void LeaveSong(bool toMenu)
     {
-        if (_s != null && _s.Dirty)
-            Toast($"Venue builder: unsaved show edits for '{_s.Title}' are kept until the game closes - reopen the song and save");
+        var last = _s;
+        bool wasVisible = _visible;
+        if (last != null && last.Dirty && !(toMenu && wasVisible))
+            Toast($"Venue builder: unsaved show edits for '{last.Title}' are kept until the game closes - press {Plugin.Hotkey.Value} in the menus to save");
         if (_visible) Hide();
         _live.SetActive(false, null, 0);   // components are gone with the scene; nothing to reset
         Patches.BlockMenuInput = false;
@@ -172,9 +305,16 @@ public class Overlay : MonoBehaviour
         _s = null;
         _activeId = null;
         _wePaused = false;
+        if (last != null) _menuSession = last;
+        if (toMenu && wasVisible)
+        {
+            Plugin.L.LogInfo("Song left: continuing in menu mode");
+            _cursorMs = 0;
+            OpenMenu(last);
+        }
     }
 
-    void OnDestroy() { Patches.ReleaseGameShow(); Patches.BlockMenuInput = false; }
+    void OnDestroy() { Patches.ReleaseGameShow(); Patches.BlockMenuInput = false; BlockMouse(false); }
 
     void Toast(string msg) { _toast = msg; _toastUntil = Time.unscaledTime + 4f; Plugin.L.LogInfo(msg); }
 
@@ -204,7 +344,7 @@ public class Overlay : MonoBehaviour
                 Draw.Fill(r, new Color(0, 0, 0, 0.8f));
                 Draw.Text(r, _toast, Draw.Center);
             }
-            if (!_visible || _s == null)
+            if (!_visible || (_s == null && !_menuMode))
             {
                 var ev = Event.current;
                 if (ev != null && ev.type == EventType.KeyDown && Enum.TryParse<KeyCode>(Plugin.Hotkey.Value, true, out var hk) && ev.keyCode == hk) Toggle();
@@ -219,7 +359,10 @@ public class Overlay : MonoBehaviour
             _panelY = _H - _panelH;
             Draw.EnsureStyles(_scale);
 
-            long now = GameBridge.TimeMs;
+            if (_s == null) { DrawSongPicker(); return; }
+            if (_confirmChange) { DrawConfirmChange(); return; }
+
+            long now = Now;
             long len = Math.Max(_s.LengthMs, 1000);
             _ruler = new Rect(LabelW + 8, _panelY + 34, _W - LabelW - 16, RulerH);
             _tl = new Rect(_ruler.x, _ruler.yMax, _ruler.width, LaneH * VenueDoc.AllLanes.Length);
@@ -243,7 +386,7 @@ public class Overlay : MonoBehaviour
         catch (Exception ex)
         {
             Plugin.L.LogError("Overlay.OnGUI: " + ex);
-            try { Hide(); } catch { _visible = false; Patches.BlockMenuInput = false; }
+            try { Hide(); } catch { _visible = false; Patches.BlockMenuInput = false; BlockMouse(false); }
             Toast("Venue builder hit an error and closed (see BepInEx log). Press F9 to reopen.");
         }
         finally { GUI.matrix = Matrix4x4.identity; }
@@ -251,7 +394,73 @@ public class Overlay : MonoBehaviour
 
     // ---------------------------------------------------------------- input
 
-    bool TextFocused => GUI.GetNameOfFocusedControl() == "vb_free" || GUI.GetNameOfFocusedControl() == "vb_n";
+    bool TextFocused
+    {
+        get
+        {
+            var n = GUI.GetNameOfFocusedControl();
+            return n == "vb_free" || n == "vb_n" || n == SongPicker.SearchControl;
+        }
+    }
+
+    // ---------------------------------------------------------------- menu mode screens
+
+    void DrawPanelBackground()
+    {
+        Draw.Fill(new Rect(0, _panelY, _W, _panelH), new Color(0.06f, 0.06f, 0.08f, 0.95f));
+        Draw.Fill(new Rect(0, _panelY, _W, 1), new Color(1f, 0.8f, 0.3f, 0.8f));
+    }
+
+    bool HotkeyEvent(Event e) =>
+        e.type == EventType.KeyDown && Enum.TryParse<KeyCode>(Plugin.Hotkey.Value, true, out var hk) && e.keyCode == hk;
+
+    void DrawSongPicker()
+    {
+        var e = Event.current;
+        if (HotkeyEvent(e)) { Toggle(); Use(e); return; }
+        if (e.type == EventType.KeyDown && e.keyCode == KeyCode.Escape)
+        {
+            if (TextFocused) GUI.FocusControl(null);
+            else if (_menuSession != null) SelectMenuSong(_menuSession);
+            Use(e);
+            if (_s != null) return;
+        }
+        DrawPanelBackground();
+        float y = _panelY + 6;
+        Draw.Text(new Rect(10, y, 700, 22), "Venue Builder (menu mode) - pick a custom song", Draw.Header);
+        float x = _W - 8;
+        Rect B(float w) { x -= w + 4; return new Rect(x, y, w, 22); }
+        if (Draw.Button(B(60), "Close")) { Hide(); return; }
+        if (_menuSession != null && Draw.Button(B(Math.Min(320, 70 + _menuSession.Title.Length * 7)), "Back to " + _menuSession.Title)) { SelectMenuSong(_menuSession); return; }
+        var picked = _picker.DrawList(new Rect(8, _panelY + 34, _W - 16, _panelH - 62),
+            id => _sessions.TryGetValue(id, out var ss) && ss.Dirty, _menuSession?.SongId);
+        Draw.Text(new Rect(12, _H - 22, _W - 24, 20),
+            "Edit the venue show here, save, then play the song. Live preview of lights/cameras needs the song running (" + Plugin.Hotkey.Value + " in the song).", Draw.Small, new Color(0.7f, 0.7f, 0.75f));
+        if (picked != null) PickSong(picked);
+    }
+
+    void DrawConfirmChange()
+    {
+        var e = Event.current;
+        if (HotkeyEvent(e)) { Toggle(); Use(e); return; }
+        if (e.type == EventType.KeyDown && e.keyCode == KeyCode.Escape) { _confirmChange = false; Use(e); return; }
+        DrawPanelBackground();
+        var r = new Rect(_W / 2 - 260, _panelY + 60, 520, 120);
+        Draw.Fill(r, new Color(0.04f, 0.04f, 0.06f, 0.98f));
+        Draw.Frame(r, new Color(1f, 0.8f, 0.3f, 0.8f));
+        Draw.Text(new Rect(r.x + 12, r.y + 10, r.width - 24, 22), "Unsaved changes", Draw.Header);
+        Draw.Text(new Rect(r.x + 12, r.y + 38, r.width - 24, 20), $"'{_s.Title}' has unsaved venue edits. Save them before changing song?", Draw.Label);
+        float bx = r.x + 12, by = r.yMax - 34;
+        if (Draw.Button(new Rect(bx, by, 110, 24), "Save")) { if (_s.Save()) ShowPicker(); else _confirmChange = false; return; }
+        if (Draw.Button(new Rect(bx + 118, by, 110, 24), "Discard")) { _s.ReloadFromDisk(); Plugin.L.LogInfo($"[{_s.Title}] unsaved edits discarded"); ShowPicker(); return; }
+        if (Draw.Button(new Rect(bx + 236, by, 110, 24), "Cancel")) _confirmChange = false;
+    }
+
+    void ChangeSong()
+    {
+        if (_s != null && _s.Dirty) _confirmChange = true;
+        else ShowPicker();
+    }
 
     void HandleInput(Event e, long now, long len)
     {
@@ -282,6 +491,7 @@ public class Overlay : MonoBehaviour
             if (_ruler.Contains(mp) && e.button == 0)
             {
                 _rulerDrag = true;
+                if (_menuMode) SeekTo((long)XToMs(mp.x));
                 Use(e);
                 return;
             }
@@ -325,7 +535,11 @@ public class Overlay : MonoBehaviour
                 }
                 Use(e);
             }
-            else if (_rulerDrag) Use(e);
+            else if (_rulerDrag)
+            {
+                if (_menuMode) SeekTo(Math.Clamp((long)XToMs(mp.x), 0, len));   // free scrubbing (no audio to seek)
+                Use(e);
+            }
             return;
         }
         if (type == EventType.MouseUp)
@@ -334,7 +548,7 @@ public class Overlay : MonoBehaviour
             if (_rulerDrag)
             {
                 _rulerDrag = false;
-                GameBridge.Seek(Math.Clamp((long)XToMs(mp.x), 0, len));
+                SeekTo(Math.Clamp((long)XToMs(mp.x), 0, len));
                 Use(e);
             }
         }
@@ -373,18 +587,20 @@ public class Overlay : MonoBehaviour
             {
                 int dir = k == KeyCode.LeftArrow ? -1 : 1;
                 if (_sel != null) Nudge(dir, e.shift);
-                else GameBridge.Seek(Math.Max(0, now + dir * (e.shift ? 1000 : 5000)));
+                else SeekTo(Math.Max(0, now + dir * (e.shift ? 1000 : 5000)));
                 return true;
             }
             case KeyCode.LeftBracket: SelectNeighbour(-1, now); return true;
             case KeyCode.RightBracket: SelectNeighbour(1, now); return true;
+            case KeyCode.P when _menuMode: Note(NoLiveNote); return true;
             case KeyCode.P: if (_sel != null) PreviewEvent(_selLane, _sel); else PreviewValues(_lane, CurrentValues(_lane), now); return true;
             case KeyCode.L: SetLive(!_live.Active); return true;
             case KeyCode.F: _follow = !_follow; if (_follow) CenterOn(now); return true;
             case KeyCode.G: _snap = !_snap; return true;
             case KeyCode.Equals: case KeyCode.KeypadPlus: Zoom(0.8, now, len); return true;
             case KeyCode.Minus: case KeyCode.KeypadMinus: Zoom(1.25, now, len); return true;
-            case KeyCode.Home: GameBridge.Seek(0); return true;
+            case KeyCode.Home: SeekTo(0); return true;
+            case KeyCode.End when _menuMode: SeekTo(len); return true;
             case KeyCode.H: case KeyCode.F1: _help = !_help; return true;
             case KeyCode.Escape: if (_help) _help = false; else _sel = null; return true;
         }
@@ -430,7 +646,7 @@ public class Overlay : MonoBehaviour
                 _s.Edit($"set {LaneNames[(int)lane]} {label}", _ => ev.Values = new List<string>(values));
             PreviewEvent(lane, ev);
         }
-        else PreviewValues(lane, values, GameBridge.TimeMs);
+        else PreviewValues(lane, values, Now);
     }
 
     void Nudge(int dir, bool fine)
@@ -460,7 +676,7 @@ public class Overlay : MonoBehaviour
         if (!_s.History.CanUndo) return;
         _s.Doc = _s.History.Undo(_s.Doc, out var l);
         _sel = null;
-        _rig.LastPreview = "undo: " + l;
+        Note("undo: " + l);
     }
 
     void Redo()
@@ -468,17 +684,19 @@ public class Overlay : MonoBehaviour
         if (!_s.History.CanRedo) return;
         _s.Doc = _s.History.Redo(_s.Doc, out var l);
         _sel = null;
-        _rig.LastPreview = "redo: " + l;
+        Note("redo: " + l);
     }
 
     void TogglePlay()
     {
+        if (_menuMode) { Note("menu mode has no audio: click/drag the ruler or use Left/Right/Home/End to move the cursor"); return; }
         if (GameBridge.Paused) { GameBridge.Resume(); _wePaused = false; }
         else _wePaused = GameBridge.Pause(Plugin.KeepAnimatingWhilePaused.Value);
     }
 
     void SetLive(bool on)
     {
+        if (_menuMode || _rig == null) { Note(NoLiveNote); return; }
         _live.SetActive(on, _rig, GameBridge.TimeMs);
         if (on) _live.Resync(_s.Doc, _rig, GameBridge.TimeMs);
         _rig.LastPreview = on ? "live preview ON (game's own show paused)" : "live preview OFF (game show resumed)";
@@ -583,20 +801,24 @@ public class Overlay : MonoBehaviour
     void DrawHeader(long now, long len)
     {
         float y = _panelY + 6;
-        Draw.Text(new Rect(10, y, 520, 22), $"Venue Builder - {_s.Title}{(_s.Dirty ? "  *unsaved*" : "")}", Draw.Header);
+        Draw.Text(new Rect(10, y, 520, 22), $"Venue Builder{(_menuMode ? " (menu mode)" : "")} - {_s.Title}{(_s.Dirty ? "  *unsaved*" : "")}", Draw.Header);
         float x = _W - 8;
         Rect B(float w) { x -= w + 4; return new Rect(x, y, w, 22); }
         if (Draw.Button(B(60), "Close")) Hide();
         if (Draw.Button(B(50), "Help", _help)) _help = !_help;
-        if (Draw.Button(B(90), _live.Active ? "Live: ON" : "Live: off", _live.Active)) SetLive(!_live.Active);
+        if (_menuMode) { if (Draw.Button(B(100), "Change song")) ChangeSong(); }
+        else if (Draw.Button(B(90), _live.Active ? "Live: ON" : "Live: off", _live.Active)) SetLive(!_live.Active);
         if (Draw.Button(B(60), "Snap", _snap)) _snap = !_snap;
         if (Draw.Button(B(64), "Follow", _follow)) { _follow = !_follow; if (_follow) CenterOn(now); }
-        if (Draw.Button(B(70), GameBridge.Paused ? "Play" : "Pause")) TogglePlay();
+        if (!_menuMode && Draw.Button(B(70), GameBridge.Paused ? "Play" : "Pause")) TogglePlay();
         if (Draw.Button(B(56), "Redo", false, _s.History.CanRedo)) Redo();
         if (Draw.Button(B(56), "Undo", false, _s.History.CanUndo)) Undo();
         if (Draw.Button(B(70), "Reload")) { _s.ReloadFromDisk(undoable: true); _sel = null; }
         if (Draw.Button(B(60), "Save", _s.Dirty)) _s.Save();
-        Draw.Text(new Rect(540, y + 2, Math.Max(10, x - 548), 20), $"{Draw.Time(now)} / {Draw.TimeShort(len)}   venue: {_rig?.VenueName}   {(GameBridge.Paused ? "[paused]" : "")}", Draw.Small);
+        string info = _menuMode
+            ? $"{Draw.Time(now)} / {Draw.TimeShort(len)}   {NoLiveNote}" + (_s.LengthSource is "game" or "audio" or "loader" ? "" : "   (" + SongLength.Describe(_s.LengthSource) + ")")
+            : $"{Draw.Time(now)} / {Draw.TimeShort(len)}   venue: {_rig?.VenueName}   {(GameBridge.Paused ? "[paused]" : "")}";
+        Draw.Text(new Rect(540, y + 2, Math.Max(10, x - 548), 20), info, Draw.Small, _menuMode && _s.LengthSource == "default" ? new Color(1f, 0.7f, 0.5f) : null);
     }
 
     void DrawTimeline(long now, long len)
@@ -741,7 +963,7 @@ public class Overlay : MonoBehaviour
         GUI.SetNextControlName("vb_free");
         _freeText = GUI.TextField(new Rect(area.x + 60, fy, area.width - 200, 22), _freeText ?? "");
         if (Draw.Button(new Rect(area.xMax - 136, fy, 64, 22), "Use")) ApplyFreeText();
-        if (Draw.Button(new Rect(area.xMax - 68, fy, 62, 22), "Add")) { ApplyFreeText(); AddEvent(_lane, Snap(GameBridge.TimeMs, false), CurrentValues(_lane)); }
+        if (Draw.Button(new Rect(area.xMax - 68, fy, 62, 22), "Add")) { ApplyFreeText(); AddEvent(_lane, Snap(Now, false), CurrentValues(_lane)); }
 
         var view = new Rect(area.x, area.y + 22, area.width, fy - area.y - 26);
         const float bw = 170, bh = 22;
@@ -798,6 +1020,8 @@ public class Overlay : MonoBehaviour
                 foreach (var p in _rig?.Palettes ?? new List<string>()) if (seen.Add(p)) o.Add((p, new List<string> { p }, null));
                 if (_rig != null && vocab.PalettesByVenue.TryGetValue(_rig.VenueName, out var vp))
                     foreach (var p in vp) if (seen.Add(p)) o.Add((p + " *", new List<string> { p }, "vocab"));
+                if (_rig == null)   // menu mode: the venue is unknown, offer every recorded palette
+                    foreach (var p in vocab.AllPalettes()) if (seen.Add(p)) o.Add((p + " *", new List<string> { p }, "vocab"));
                 foreach (var p in vocab.LightingCues) if (seen.Add(p)) o.Add((p + " *", new List<string> { p }, "vocab"));
                 break;
             }
@@ -833,7 +1057,7 @@ public class Overlay : MonoBehaviour
 
     void CutWithFocus(List<string> performer)
     {
-        long t = _sel != null && _selLane == Lane.Camera ? _sel.TimeMs : Snap(GameBridge.TimeMs, false);
+        long t = _sel != null && _selLane == Lane.Camera ? _sel.TimeMs : Snap(Now, false);
         var cut = _sel != null && _selLane == Lane.Camera ? _sel : null;
         var focus = new VenueEvent { TimeMs = t, Values = VenueDoc.Normalize(Lane.Focus, performer) };
         _s.Edit("cut + focus", d =>
@@ -863,8 +1087,8 @@ public class Overlay : MonoBehaviour
             y += 20;
             float bx = x;
             Rect B(float bw) { var r = new Rect(bx, y, bw, 22); bx += bw + 4; return r; }
-            if (Draw.Button(B(60), "Seek")) GameBridge.Seek(_sel.TimeMs);
-            if (Draw.Button(B(70), "Preview")) PreviewEvent(_selLane, _sel);
+            if (Draw.Button(B(60), "Seek")) SeekTo(_sel.TimeMs);
+            if (Draw.Button(B(70), "Preview", false, !_menuMode)) PreviewEvent(_selLane, _sel);
             if (Draw.Button(B(52), "<beat")) Nudge(-1, false);
             if (Draw.Button(B(52), "beat>")) Nudge(1, false);
             if (Draw.Button(B(80), "To playhead")) { var ev = _sel; long t = now; _s.Edit("move to playhead", _ => ev.TimeMs = t); }
@@ -894,7 +1118,7 @@ public class Overlay : MonoBehaviour
             int n = 0;
             _s.Edit("auto from sections", d => n = QuickFill.FromSections(d, sections, pals));
             _sel = null;
-            _rig.LastPreview = $"auto from sections: {n} events" + (pals.Count == 0 ? " (no palettes in this venue: moods only)" : "");
+            Note($"auto from sections: {n} events" + (pals.Count == 0 ? (_menuMode ? " (moods only: lighting palettes come from the venue - fill them in the song)" : " (no palettes in this venue: moods only)") : ""));
         }
         Draw.Text(new Rect(x + 236, y + 2, w - 236, 20), secInfo, Draw.Small);
         y += 26;
@@ -915,8 +1139,9 @@ public class Overlay : MonoBehaviour
             _s.Edit("clear in view", d => d[lane].RemoveAll(ev => ev.TimeMs >= a && ev.TimeMs <= b));
             _sel = null;
         }
-        if (Draw.Button(new Rect(x + 236, y, 110, 22), "Rescan venue")) { _rig = VenueRig.Discover(); }
-        if (Draw.Button(new Rect(x + 350, y, 150, 22), "Import game's show"))
+        if (_menuMode) Draw.Text(new Rect(x + 236, y + 2, w - 236, 20), "Rescan venue / import game's show: " + NoLiveNote, Draw.Small, new Color(0.7f, 0.7f, 0.75f));
+        else if (Draw.Button(new Rect(x + 236, y, 110, 22), "Rescan venue")) { _rig = VenueRig.Discover(); }
+        if (!_menuMode && Draw.Button(new Rect(x + 350, y, 150, 22), "Import game's show"))
         {
             var notes = new List<string>();
             try
@@ -945,12 +1170,12 @@ public class Overlay : MonoBehaviour
         int n = 0, every = _everyN;
         _s.Edit($"camera every {every} beats", d => n = QuickFill.CameraEveryNBeats(d, chart.Beats, every, from, to));
         _sel = null;
-        _rig.LastPreview = $"{n} camera cuts every {every} beats";
+        Note($"{n} camera cuts every {every} beats");
     }
 
     static string LaneNote(Lane l) => l switch
     {
-        Lane.Lighting => "Lighting cue = colour palette name of the venue (exact, case-sensitive). Several cues = the game picks one at random. Names marked * come from venue_vocab.json and may not exist in this venue.",
+        Lane.Lighting => "Lighting cue = colour palette name of the venue (exact, case-sensitive). Several cues = the game picks one at random. Names marked * come from venue_vocab.json and may not exist in this venue (menu mode: the venue is unknown, so all recorded palettes are listed).",
         Lane.Mood => "Mood drives performer facial expressions (MoodToFacial).",
         Lane.Camera => "The game cuts to a random camera, preferring the Focus performer and skipping Avoid. A cut WITH cue strings is ignored by the current game build, so keep cuts empty and steer them with Focus/Avoid ('Cut + focus').",
         Lane.Spotlight or Lane.SingAlong => "Stored and passed to the game, but no component in the current game build reads it (no visible effect yet).",
@@ -963,19 +1188,20 @@ public class Overlay : MonoBehaviour
     void DrawStatus(Rect r)
     {
         Draw.Fill(r, new Color(0, 0, 0, 0.4f));
-        string s = $"{_s.Status}   |   {_rig?.LastPreview}";
+        string s = $"{_s.Status}   |   {(_rig != null ? _rig.LastPreview : _note)}";
         if (_s.LoadWarnings.Count > 0) s += $"   |   warnings: {string.Join("; ", _s.LoadWarnings.Take(3))}";
         Draw.Text(new Rect(r.x + 4, r.y + 2, r.width - 8, r.height), s, Draw.Small);
     }
 
     void DrawHelp()
     {
-        var r = new Rect(_W / 2 - 330, Math.Max(10, _panelY - 440), 660, 430);
+        var r = new Rect(_W / 2 - 360, Math.Max(10, _panelY - 470), 720, 460);
         Draw.Fill(r, new Color(0.04f, 0.04f, 0.06f, 0.96f));
         Draw.Frame(r, new Color(1f, 0.8f, 0.3f, 0.8f));
         string[] lines =
         {
-            "F9  toggle the builder (custom songs only)          H / F1  this help",
+            "F9  toggle the builder: in a custom song = song mode; in the menus = menu mode (song picker)          H / F1  help",
+            "Menu mode: no venue or audio - edit, Quick fill, undo and Save work; drag the ruler / Left/Right/Home/End move the cursor.",
             "Space  play / pause          Left/Right  seek 5 s (Shift 1 s) or nudge selected event by a beat (Shift 10 ms)",
             "1-8 or Up/Down  choose lane          [ / ]  previous / next event in lane (previews it)",
             "Enter / I / Insert  add event at playhead with the lane's current value",

@@ -4,6 +4,7 @@
   <PropertyGroup>
     <TargetFramework>net6.0</TargetFramework>
     <AssemblyName>BackstagePass.VenueBuilder</AssemblyName>
+    <Version>0.3.0</Version>
     <RootNamespace>BackstagePass.VenueBuilder</RootNamespace>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>

@@ -18,10 +18,10 @@ static class HubRegistration
             });
             register?.Invoke(null, new object[]
             {
-                "local.backstagepass.venuebuilder", "Venue Builder", "Build the light show, camera cuts and effects for the song you are playing.",
+                "local.backstagepass.venuebuilder", "Venue Builder", "Build the light show, camera cuts and effects of a custom song: pick one here in the menus, or open it while the song plays for live preview.",
                 (Action)(() => BackstagePass.VenueBuilder.UI.Overlay.OpenFromHub()),
-                (Func<bool>)(() => BackstagePass.VenueBuilder.Game.GameBridge.SongId?.StartsWith("cs_", StringComparison.Ordinal) == true),
-                (Func<string>)(() => "start a custom song first"),
+                (Func<bool>)(() => true),   // menu mode: always available
+                (Func<string>)(() => ""),
             });
             log.LogInfo("Added to the Backstage menu");
         }

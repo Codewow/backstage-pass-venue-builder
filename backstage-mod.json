@@ -2,9 +2,9 @@
   "format": 1,
   "id": "backstagepass.venuebuilder",
   "name": "Backstage Pass Venue Builder",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "author": "Codewow",
-  "description": "In-game venue light-show builder (F9): lighting, moods, camera cuts and effects for custom songs, with live preview.",
+  "description": "Venue light-show builder (F9): lighting, moods, camera cuts and effects for custom songs - edit from the menus or in the song with live preview.",
   "website": "https://github.com/Codewow/backstage-pass-venue-builder",
   "updates": {
     "github": "Codewow/backstage-pass-venue-builder"

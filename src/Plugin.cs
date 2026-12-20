@@ -10,7 +10,7 @@ using UnityEngine;
 namespace BackstagePass.VenueBuilder;
 
 [BepInDependency("local.backstagepass.modmanager", BepInDependency.DependencyFlags.SoftDependency)]
-[BepInPlugin(Guid, "Backstage Pass Venue Builder", "0.2.1")]
+[BepInPlugin(Guid, "Backstage Pass Venue Builder", "0.3.0")]
 [BepInDependency("local.backstagepass")]
 public class Plugin : BasePlugin
 {
@@ -19,6 +19,7 @@ public class Plugin : BasePlugin
 
     internal static ConfigEntry<string> Hotkey;
     internal static ConfigEntry<bool> PauseOnOpen;
+    internal static ConfigEntry<bool> BlockGameMouse;
     internal static ConfigEntry<bool> KeepAnimatingWhilePaused;
     internal static ConfigEntry<bool> LivePreview;
     internal static ConfigEntry<bool> LivePreviewWhenHidden;
@@ -29,8 +30,10 @@ public class Plugin : BasePlugin
     {
         L = Log;
         var enabled = Config.Bind("General", "Enabled", true, "Set to false to disable the venue builder.").Value;
-        Hotkey = Config.Bind("General", "Hotkey", "F9", "Key (UnityEngine.InputSystem.Key name) that toggles the builder overlay during a custom song.");
+        Hotkey = Config.Bind("General", "Hotkey", "F9", "Key (UnityEngine.InputSystem.Key name) that toggles the builder overlay: during a custom song (song mode) or in the menus (menu mode, with a song picker).");
         PauseOnOpen = Config.Bind("General", "PauseOnOpen", true, "Pause the song while the overlay is open.");
+        BlockGameMouse = Config.Bind("General", "BlockGameMouse", true,
+            "Menu mode: disable the game's UI EventSystem (mouse clicks on the menus) while the overlay is open.");
         KeepAnimatingWhilePaused = Config.Bind("General", "KeepAnimatingWhilePaused", true,
             "While the builder has the song paused, keep Time.timeScale at 1 so light gradients and camera moves stay visible.");
         LivePreview = Config.Bind("Preview", "LivePreview", true,
@@ -49,7 +52,7 @@ public class Plugin : BasePlugin
             UnityEngine.Object.DontDestroyOnLoad(go);
             go.hideFlags = HideFlags.HideAndDontSave;
             go.AddComponent<UI.Overlay>();
-            L.LogInfo($"Venue builder ready. Press {Hotkey.Value} during a custom song.");
+            L.LogInfo($"Venue builder ready. Press {Hotkey.Value} during a custom song or in the menus.");
         }
         catch (Exception e) { L.LogError("Venue builder failed to start: " + e); }
             HubRegistration.TryRegister(Log);

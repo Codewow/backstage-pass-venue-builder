@@ -163,5 +163,37 @@ int c = QuickFill.CameraEveryNBeats(cams, beats, 2, 0, 3000);
 Check(c == cams[Lane.Camera].Count && cams[Lane.Camera].All(e => e.Values.Count == 0) && !cams[Lane.Camera].Any(e => e.TimeMs == 700), "camera every N beats replaces range with empty cuts");
 Check(cams[Lane.Camera].Select(e => e.TimeMs).SequenceEqual(new long[] { 0, 1000, 2000, 2500 }), "every 2 beats: " + string.Join(",", cams[Lane.Camera].Select(e => e.TimeMs)));
 
+// ---------- 7. menu mode: song picker search
+var lib = new List<(string Artist, string Title)>
+{
+    ("The Band", "Song One"), ("another artist", "Big Tune"), ("The Band", "a Ballad"), ("Solo Act", "The Band Song"), ("Zed", "Last"),
+};
+var all = SongFilter.Apply(lib, "", x => x.Artist, x => x.Title);
+Check(all.Count == 5, "empty query keeps everything");
+Check(all.Select(x => x.Title).SequenceEqual(new[] { "Big Tune", "The Band Song", "a Ballad", "Song One", "Last" }), "sorted by artist then title, case-insensitive: " + string.Join(",", all.Select(x => x.Title)));
+Check(SongFilter.Apply(lib, "  ", x => x.Artist, x => x.Title).Count == 5, "whitespace query = empty");
+var band = SongFilter.Apply(lib, "the BAND", x => x.Artist, x => x.Title);
+Check(band.Count == 3, "words match artist or title, case-insensitive: " + band.Count);
+Check(SongFilter.Apply(lib, "band ballad", x => x.Artist, x => x.Title).Single().Title == "a Ballad", "all words must match (artist word + title word)");
+Check(SongFilter.Apply(lib, "nothing here", x => x.Artist, x => x.Title).Count == 0, "no match");
+Check(SongFilter.Matches("tune", null, "Big Tune") && !SongFilter.Matches("x", null, null), "null artist/title tolerated");
+
+// ---------- 8. menu mode: song length fallback
+Check(SongLength.Resolve(200000, 190000, 150000, 120000) == (200000, "game"), "game length wins");
+Check(SongLength.Resolve(0, 190000, 150000, 120000) == (190000, "audio"), "audio when no game length");
+Check(SongLength.Resolve(0, 0, 150000, 120000) == (150000 + SongLength.ChartTailMs, "chart"), "chart last event + tail when audio unknown");
+Check(SongLength.Resolve(0, 0, 0, 120000) == (120000, "song.ini"), "song.ini when chart unreadable");
+Check(SongLength.Resolve(0, 0, 0, 0) == (SongLength.DefaultMs, "default"), "default when nothing is known");
+Check(SongLength.Describe("default").Contains("3:00"), "default is reported to the user");
+
+// ---------- 9. menu mode: venue marks
+var midi = new byte[] { 0x4D, 0x54, 0x72, 0x6B, 0, 0, 0, 13, 0x00, 0xFF, 0x03, 0x05, (byte)'V', (byte)'E', (byte)'N', (byte)'U', (byte)'E', 0x00 };
+Check(VenueMarks.MidiHasVenueTrack(midi), "MIDI VENUE track name found");
+var midiNo = new byte[] { 0x00, 0xFF, 0x03, 0x06, (byte)'E', (byte)'V', (byte)'E', (byte)'N', (byte)'T', (byte)'S', 0xFF, 0x01, 0x05, (byte)'V', (byte)'E', (byte)'N', (byte)'U', (byte)'E' };
+Check(!VenueMarks.MidiHasVenueTrack(midiNo) && !VenueMarks.MidiHasVenueTrack(null), "VENUE as plain text (not a track name) is not a venue track");
+Check(VenueMarks.ChartHasLighting("[Events]\n{\n  768 = E \"lighting (verse)\"\n}"), ".chart lighting event found");
+Check(VenueMarks.ChartHasLighting("  768 = E \"[lighting (chorus)]\""), ".chart bracketed lighting event found");
+Check(!VenueMarks.ChartHasLighting("  768 = E \"section Lighting Solo\""), "a section named lighting is not a venue cue");
+
 Console.WriteLine($"{checks - failures}/{checks} checks passed");
 return failures == 0 ? 0 : 1;

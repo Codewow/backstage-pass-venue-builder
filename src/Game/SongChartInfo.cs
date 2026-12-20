@@ -14,15 +14,21 @@ internal sealed class SongChartInfo
     public List<long> Beats = new();
     public List<long> Measures = new();
     public string Error;
+    /// <summary>Time of the chart's last event (ms), 0 if the chart could not be read.</summary>
+    public long LastEventMs;
+    /// <summary>Longest Ogg/Opus stem (ms), 0 if unknown (e.g. mp3/wav stems).</summary>
+    public long AudioMs;
 
     /// <summary>Pure managed work: safe to run on a worker thread.</summary>
     public static SongChartInfo Read(CustomSong song, long lengthMs)
     {
         var info = new SongChartInfo();
+        info.AudioMs = AudioLength(song);
         try
         {
             var m = song.IsMidi ? MidiReader.Read(song.ChartPath) : ChartFileReader.Read(song.ChartPath);
             m.BuildTempoMap();
+            info.LastEventMs = Math.Max(0, m.TickToUs(m.LastTick) / 1000);
             foreach (var (tick, name) in m.Sections.OrderBy(s => s.Tick))
                 info.Sections.Add((m.TickToUs(tick) / 1000, name));
             long end = Math.Max(lengthMs, m.TickToUs(m.LastTick) / 1000 + 1);
@@ -49,5 +55,17 @@ internal sealed class SongChartInfo
             info.Beats = QuickFill.FixedBeats(120, Math.Max(lengthMs, 1));
         }
         return info;
+    }
+
+    static long AudioLength(CustomSong song)
+    {
+        long ms = 0;
+        try
+        {
+            foreach (var files in song.Stems.Values)
+                foreach (var f in files) ms = Math.Max(ms, AudioInfo.DurationMs(f));
+        }
+        catch { }
+        return ms;
     }
 }

@@ -19,6 +19,9 @@ internal sealed class SongSession
     public List<string> LoadWarnings = new();
     public string Status = "";
     public long LengthMs;
+    /// <summary>Where <see cref="LengthMs"/> came from: game, audio, chart, song.ini, default (see SongLength).</summary>
+    public string LengthSource = "loader";
+    bool _lengthResolved;
     /// <summary>Sections from the game's loaded Chart (fallback when the song files have none).</summary>
     public List<(long TimeMs, string Name)> GameSections = new();
 
@@ -32,11 +35,36 @@ internal sealed class SongSession
     public static SongSession Open(string id, CustomSong song, long gameLengthMs)
     {
         var s = new SongSession { SongId = id, Song = song };
-        s.LengthMs = gameLengthMs > 0 ? gameLengthMs : Math.Max(song.LengthMs, 1000);
+        // Provisional until the chart task finishes (the loader's own length: audio, song.ini or 3:00).
+        s.LengthMs = Math.Max(song.LengthMs, 1000);
+        if (gameLengthMs > 0) s.SetGameLength(gameLengthMs);
         s.ReloadFromDisk();
         long len = s.LengthMs;
         s.ChartTask = Task.Run(() => SongChartInfo.Read(song, len));
         return s;
+    }
+
+    /// <summary>The game's song player knows the real length (song mode): it wins over everything else.</summary>
+    public void SetGameLength(long ms)
+    {
+        if (ms <= 0) return;
+        LengthMs = ms;
+        LengthSource = "game";
+        _lengthResolved = true;
+    }
+
+    /// <summary>
+    /// Main thread, every frame: once the song files have been read, settle the length without the game
+    /// (audio stems, else the chart's last event, else song.ini, else a default).
+    /// </summary>
+    public void ResolveLength()
+    {
+        if (_lengthResolved || Chart is not SongChartInfo c) return;
+        _lengthResolved = true;
+        var (ms, src) = SongLength.Resolve(0, c.AudioMs, c.LastEventMs, Song.IniLong("song_length", 0));
+        LengthMs = Math.Max(ms, 1000);
+        LengthSource = src;
+        Plugin.L.LogInfo($"[{Title}] {SongLength.Describe(src)}: {LengthMs} ms");
     }
 
     /// <param name="undoable">Keep the current document on the undo stack (the Reload button) instead of clearing history.</param>
