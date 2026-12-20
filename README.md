@@ -6,6 +6,11 @@ timeline. It saves `backstage_venue.json` next to the song's chart; the
 [Backstage Pass song loader](https://github.com/Codewow/backstage-pass) plays that file instead of its generated show.
 MIT licensed (see `LICENSE`).
 
+## Screenshots
+
+![Editing a show live during a song: lighting, mood and camera cuts on the timeline.](docs/screenshots/venue-builder-live.jpg)
+*Editing a show live during a song: lighting, mood and camera cuts on the timeline.*
+
 ## Install
 
 1. Install the [Backstage Pass Mod Manager](https://github.com/Codewow/backstage-pass-mod-manager/releases/latest)
