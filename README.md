@@ -51,6 +51,11 @@ mode for that song; when the song ends with the overlay open, it returns to menu
 
 Press **H** or **F1** in the builder for the shortcut list.
 
+## Known limitations
+
+- The timeline ignores a song's `song.ini` `delay`, so on songs that set one, the ruler can be off by that delay
+  compared with what you hear.
+
 ## Build
 
 Requires the .NET 8 SDK and the game with BepInEx installed and started once (so `BepInEx/interop` exists), plus the
