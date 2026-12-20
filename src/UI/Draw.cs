@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 
 namespace BackstagePass.VenueBuilder.UI;
@@ -89,4 +90,33 @@ internal static class Draw
     }
 
     public static string TimeShort(long ms) => $"{ms / 60000}:{ms / 1000 % 60:00}";
+
+    /// <summary>
+    /// Row-based scrolling without GUI.BeginScrollView (stripped from the game's build): handles the mouse wheel over
+    /// <paramref name="view"/> and clicks/drags on a thin track at its right edge, draws the track, returns the new top row.
+    /// </summary>
+    public static int ScrollRows(Rect view, int top, int totalRows, int visibleRows, int wheelStep = 3)
+    {
+        int max = Math.Max(0, totalRows - visibleRows);
+        var e = Event.current;
+        if (e.type == EventType.ScrollWheel && view.Contains(e.mousePosition))
+        {
+            top += e.delta.y > 0 ? wheelStep : e.delta.y < 0 ? -wheelStep : 0;
+            e.Use();
+        }
+        var track = new Rect(view.xMax - 14, view.y, 12, view.height);
+        if (max > 0)
+        {
+            if ((e.type == EventType.MouseDown || e.type == EventType.MouseDrag) && e.button == 0 && track.Contains(e.mousePosition))
+            {
+                top = (int)Math.Round((e.mousePosition.y - track.y) / Math.Max(1f, track.height) * max);
+                e.Use();
+            }
+            top = Math.Clamp(top, 0, max);
+            Fill(track, new Color(1, 1, 1, 0.06f));
+            float th = Math.Max(20f, track.height * visibleRows / Math.Max(1, totalRows));
+            Fill(new Rect(track.x + 2, track.y + (track.height - th) * top / max, track.width - 4, th), new Color(1, 1, 1, 0.35f));
+        }
+        return Math.Clamp(top, 0, max);
+    }
 }

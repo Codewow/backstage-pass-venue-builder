@@ -50,7 +50,7 @@ public class Overlay : MonoBehaviour
     bool _prevCursorVisible; CursorLockMode _prevLock;
     string _freeText = "";
     int _everyN = 4;
-    Vector2 _pickScroll;
+    int _pickTop;
     string _toast; float _toastUntil;
     float _lastToggle = -10f;
     GUIStyle _wrap;
@@ -969,12 +969,12 @@ public class Overlay : MonoBehaviour
         const float bw = 170, bh = 22;
         int cols = Math.Max(1, (int)((view.width - 20) / (bw + 4)));
         int rows = (options.Count + cols - 1) / cols;
-        var content = new Rect(0, 0, view.width - 20, Math.Max(view.height, rows * (bh + 4) + 4));
-        _pickScroll = GUI.BeginScrollView(view, _pickScroll, content);
-        for (int i = 0; i < options.Count; i++)
+        int visRows = Math.Max(1, (int)((view.height - 2) / (bh + 4)));
+        _pickTop = Draw.ScrollRows(view, _pickTop, rows, visRows, 1);
+        for (int i = _pickTop * cols; i < Math.Min(options.Count, (_pickTop + visRows) * cols); i++)
         {
             var (label, values, hint) = options[i];
-            var r = new Rect(4 + i % cols * (bw + 4), 2 + i / cols * (bh + 4), bw, bh);
+            var r = new Rect(view.x + 4 + i % cols * (bw + 4), view.y + 2 + (i / cols - _pickTop) * (bh + 4), bw, bh);
             bool on = multiToggle ? values.Count == 1 && active.Contains(values[0]) || values.Count == 0 && active.Count == 0
                                   : active.SequenceEqual(values);
             var oldC = GUI.contentColor;
@@ -1004,7 +1004,6 @@ public class Overlay : MonoBehaviour
             }
             GUI.contentColor = oldC;
         }
-        GUI.EndScrollView();
     }
 
     /// <summary>Picker entries for a lane: (button label, values, hint) — hint: null, "vocab", "warn", "camera", "cutfocus".</summary>

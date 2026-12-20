@@ -31,7 +31,7 @@ internal sealed class SongPicker
     Task _marks;
     volatile bool _marksDone;
     string _query = "";
-    Vector2 _scroll;
+    int _top;
     const float RowH = 24;
 
     public const string SearchControl = "vb_search";
@@ -102,7 +102,7 @@ internal sealed class SongPicker
             {
                 _shown = SongFilter.Apply(_rows, _query, r => r.Artist, r => r.Title);
                 _shownQuery = _query;
-                _scroll = Vector2.zero;
+                _top = 0;
             }
             info = $"{_shown.Count} of {_rows.Count} songs" + (_marksDone ? "" : "   (checking for venue shows...)");
         }
@@ -115,15 +115,14 @@ internal sealed class SongPicker
 
         if (_shown == null) return null;
         var view = new Rect(area.x, y, area.width, area.yMax - y);
-        var content = new Rect(0, 0, view.width - 20, Math.Max(view.height, _shown.Count * RowH + 4));
+        int visible = Math.Max(1, (int)(view.height / RowH));
+        _top = Draw.ScrollRows(view, _top, _shown.Count, visible);
+        float rowW = view.width - 20;
         CustomSong picked = null;
-        _scroll = GUI.BeginScrollView(view, _scroll, content);
-        int first = Math.Max(0, (int)(_scroll.y / RowH) - 1);
-        int last = Math.Min(_shown.Count, first + (int)(view.height / RowH) + 3);
-        for (int i = first; i < last; i++)
+        for (int i = _top; i < Math.Min(_shown.Count, _top + visible); i++)
         {
             var row = _shown[i];
-            var r = new Rect(2, i * RowH, content.width - 4, RowH - 2);
+            var r = new Rect(view.x + 2, view.y + (i - _top) * RowH, rowW - 4, RowH - 2);
             if (Draw.Button(r, "", row.Song.Id == currentId)) picked = row.Song;
             float tagX = r.xMax - 6;
             Rect Tag(float tw) { tagX -= tw + 4; return new Rect(tagX, r.y + 3, tw, r.height - 4); }
@@ -133,8 +132,7 @@ internal sealed class SongPicker
             Draw.Text(new Rect(r.x + 8, r.y + 3, Math.Max(10, tagX - r.x - 12), r.height - 4), $"{row.Artist} - {row.Title}", Draw.Label);
         }
         if (_shown.Count == 0)
-            Draw.Text(new Rect(8, 4, content.width - 16, 20), _rows.Count == 0 ? "No custom songs found (check the loader's SongsFolder setting)." : "No song matches the search.", Draw.Label);
-        GUI.EndScrollView();
+            Draw.Text(new Rect(view.x + 8, view.y + 4, rowW - 16, 20), _rows.Count == 0 ? "No custom songs found (check the loader's SongsFolder setting)." : "No song matches the search.", Draw.Label);
         return picked;
     }
 }
