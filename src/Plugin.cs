@@ -10,7 +10,7 @@ using UnityEngine;
 namespace BackstagePass.VenueBuilder;
 
 [BepInDependency("local.backstagepass.modmanager", BepInDependency.DependencyFlags.SoftDependency)]
-[BepInPlugin(Guid, "Backstage Pass Venue Builder", "0.3.0")]
+[BepInPlugin(Guid, "Backstage Pass Venue Builder", "0.3.1")]
 [BepInDependency("local.backstagepass")]
 public class Plugin : BasePlugin
 {

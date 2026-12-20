@@ -29,7 +29,7 @@ internal static class SongLocator
             _resolved = true;
             try
             {
-                var t = AccessTools.TypeByName("BackstagePass.Game.CustomSongs");
+                var t = Type.GetType("BackstagePass.Game.CustomSongs, BackstagePass", false);
                 _get = t == null ? null : AccessTools.Method(t, "Get", new[] { typeof(string) });
                 if (_get == null) Plugin.L.LogWarning("Loader registry (CustomSongs.Get) not found; falling back to scanning the songs folder");
             }
@@ -79,7 +79,7 @@ internal static class SongLocator
     {
         try
         {
-            var t = AccessTools.TypeByName("BackstagePass.Game.CustomSongs");
+            var t = Type.GetType("BackstagePass.Game.CustomSongs, BackstagePass", false);
             var wait = t == null ? null : AccessTools.Method(t, "WaitForScan", Type.EmptyTypes);
             if (wait?.Invoke(null, null) is List<CustomSong> list && list.Count > 0)
             {

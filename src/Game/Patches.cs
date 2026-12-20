@@ -40,7 +40,7 @@ internal static class Patches
             "RebirthClient.Venues.Common.SpecialEffects.SpecialEffectMonitor",
         })
         {
-            var t = AccessTools.TypeByName(tn);
+            var t = Type.GetType(tn + ", RebirthClient.Venues", false);
             var m = t == null ? null : AccessTools.DeclaredMethod(t, "ChartUpdate", Type.EmptyTypes);
             if (m == null) { Plugin.L.LogWarning($"{tn}.ChartUpdate not found (live preview may fight the game's show)"); continue; }
             try { h.Patch(m, prefix: suppress); }
@@ -48,7 +48,7 @@ internal static class Patches
         }
 
         int menu = 0;
-        var im = AccessTools.TypeByName("RebirthClient.Common.Input.InputManager");
+        var im = Type.GetType("RebirthClient.Common.Input.InputManager, RebirthClient.Common", false);
         if (im != null)
         {
             var types = new[] { im }.Concat(im.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic));
